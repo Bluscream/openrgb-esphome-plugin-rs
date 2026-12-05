@@ -214,33 +214,41 @@ pub fn build<'a>(
     nodes: impl IntoIterator<Item = NodeRow<'a>>,
     lights: impl IntoIterator<Item = &'a LightInfo>,
 ) -> Form {
+    // Settings and the node editor on the left at their natural width, the tables on the right.
     Form {
-        items: vec![
-            options_group(settings, status),
-            Item::Group {
-                title: "Nodes".into(),
-                form: false,
-                stretch: false,
-                items: vec![Item::Table {
-                    id: NODES.into(),
-                    columns: vec![
-                        "Use".into(),
-                        "Node".into(),
-                        "Address".into(),
-                        "Found by".into(),
-                        "Encryption".into(),
-                        "Status".into(),
-                    ],
-                    rows: node_rows(nodes),
+        items: vec![Item::Columns {
+            stretch: true,
+            items: vec![
+                Item::Stack {
                     stretch: false,
-                }],
-            },
-            node_form(),
-            Item::Group {
-                title: "Lights".into(),
-                form: false,
-                stretch: true,
-                items: vec![
+                    items: vec![options_group(settings, status), node_form()],
+                },
+                Item::Stack {
+                    stretch: true,
+                    items: vec![
+                        Item::Group {
+                            title: "Nodes".into(),
+                            form: false,
+                            stretch: false,
+                            items: vec![Item::Table {
+                                id: NODES.into(),
+                                columns: vec![
+                                    "Use".into(),
+                                    "Node".into(),
+                                    "Address".into(),
+                                    "Found by".into(),
+                                    "Encryption".into(),
+                                    "Status".into(),
+                                ],
+                                rows: node_rows(nodes),
+                                stretch: false,
+                            }],
+                        },
+                        Item::Group {
+                            title: "Lights".into(),
+                            form: false,
+                            stretch: true,
+                            items: vec![
                     Item::Label {
                         id: String::new(),
                         text: "Every ESPHome light with an RGB colour mode becomes a one-LED \
@@ -260,8 +268,11 @@ pub fn build<'a>(
                         stretch: true,
                     },
                 ],
-            },
-        ],
+                        },
+                    ],
+                },
+            ],
+        }],
     }
 }
 
@@ -361,7 +372,8 @@ mod tests {
         let form = build(&s, "", [], []);
         let json = serde_json::to_string(&form).unwrap();
         let value: Value = serde_json::from_str(&json).unwrap();
-        let node_form = &value["items"][2]["items"];
+        // Columns > left stack > node form
+        let node_form = &value["items"][0]["items"][0]["items"][1]["items"];
         for id in [NODE_KEY, NODE_PASSWORD] {
             let item = node_form
                 .as_array()
