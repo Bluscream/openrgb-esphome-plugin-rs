@@ -1,0 +1,328 @@
+//! OpenRGB plugin that makes every ESPHome RGB light an OpenRGB device, talking to each node
+//! directly over the ESPHome native API (no Home Assistant in between).
+//!
+//! Threads: OpenRGB calls `load`/`ui`/`on_ui_event` on its GUI thread and device handlers from
+//! any thread; the network side runs on its own thread and reports through
+//! `client::Events`, implemented by `state::Shared`.
+//! Lock order: `EsphomePlugin::client` is never taken while `State` is held, and the client is
+//! joined without holding `State`.
+
+mod client;
+mod device;
+mod form;
+mod light;
+#[cfg(test)]
+mod live_test;
+mod mapping;
+mod node;
+mod queue;
+mod session;
+mod settings;
+mod state;
+
+use client::{Client, Events, Options};
+use node::Endpoint;
+use openrgb_plugin::ui::{Event, Form, Update};
+use openrgb_plugin::{Host, LogLevel, Plugin, PluginInfo, export_plugin};
+use settings::{NodeConfig, Settings, check_key};
+use state::{Shared, log};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+const SETTINGS_KEY: &str = "EsphomePlugin";
+
+struct EsphomePlugin {
+    shared: Arc<Shared>,
+    options: Arc<Options>,
+    client: Mutex<Option<Client>>,
+}
+
+impl Default for EsphomePlugin {
+    fn default() -> Self {
+        let defaults = Settings::default();
+        Self {
+            shared: Arc::new(Shared::default()),
+            options: Arc::new(Options::new(
+                defaults.min_interval_ms,
+                defaults.black_turns_off,
+            )),
+            client: Mutex::new(None),
+        }
+    }
+}
+
+impl EsphomePlugin {
+    fn client(&self) -> MutexGuard<'_, Option<Client>> {
+        self.client.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Stores, saves and applies `settings`, then (re)connects as they say.
+    fn apply_settings(&self, settings: Settings) {
+        let settings = settings.normalized();
+        self.options
+            .set(settings.min_interval_ms, settings.black_turns_off);
+        {
+            let mut state = self.shared.state();
+            state.settings = settings.clone();
+            if let Some(host) = &state.host
+                && let Err(e) = host.save_settings(&state.settings)
+            {
+                log(
+                    host,
+                    LogLevel::Error,
+                    &format!("Saving settings failed: {e}"),
+                );
+            }
+            state.sync_devices();
+        }
+        if let Some(client) = self.client().as_ref() {
+            client.configure(settings.nodes, settings.discovery);
+        }
+    }
+
+    fn settings(&self) -> Settings {
+        self.shared.state().settings.clone()
+    }
+
+    fn update_ui(&self, update: &Update) {
+        if let Some(host) = &self.shared.state().host {
+            host.update_ui(update);
+        }
+    }
+
+    /// "Save node": adds or changes an entry. Empty secret fields keep the stored secret.
+    fn save_node(&self, event: &Event) -> String {
+        let address = event.text(form::NODE_ADDRESS).unwrap_or_default().trim();
+        let Some(endpoint) = Endpoint::parse(address) else {
+            return "Enter an address: an IP address, a host name or host:port.".into();
+        };
+        let key = event.text(form::NODE_KEY).unwrap_or_default().trim();
+        if let Err(problem) = check_key(key) {
+            return problem.into();
+        }
+        let password = event.text(form::NODE_PASSWORD).unwrap_or_default();
+        let mut settings = self.settings();
+        let existing = settings
+            .node(&endpoint.name_key())
+            .cloned()
+            .unwrap_or_default();
+        settings.upsert_node(NodeConfig {
+            address: address.to_owned(),
+            encryption_key: if key.is_empty() {
+                existing.encryption_key
+            } else {
+                key.to_owned()
+            },
+            password: if password.is_empty() {
+                existing.password
+            } else {
+                password.to_owned()
+            },
+            enabled: existing.enabled,
+        });
+        self.apply_settings(settings);
+        self.update_ui(&form::clear(form::NODE_KEY));
+        self.update_ui(&form::clear(form::NODE_PASSWORD));
+        format!("Saved {address}.")
+    }
+
+    fn remove_node(&self, event: &Event) -> String {
+        let address = event.text(form::NODE_ADDRESS).unwrap_or_default().trim();
+        let Some(endpoint) = Endpoint::parse(address) else {
+            return "Enter the address of the node to remove.".into();
+        };
+        let mut settings = self.settings();
+        if !settings.remove_node(&endpoint.name_key()) {
+            return format!("No saved node has the address {address}.");
+        }
+        self.apply_settings(settings);
+        format!("Removed {address}.")
+    }
+
+    fn toggled(&self, event: &Event, apply: impl FnOnce(&mut Settings, &str, bool)) {
+        if let (Some(key), Some(checked)) = (event.key.as_deref(), event.checked) {
+            let mut settings = self.settings();
+            apply(&mut settings, key, checked);
+            self.apply_settings(settings);
+        }
+    }
+}
+
+impl Plugin for EsphomePlugin {
+    fn info(&self) -> PluginInfo {
+        PluginInfo {
+            description: "Drives ESPHome RGB lights directly over the ESPHome native API".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            url: "https://github.com/Bluscream/openrgb-esphome-plugin-rs".into(),
+            ..PluginInfo::new(SETTINGS_KEY, "ESPHome")
+        }
+    }
+
+    fn load(&self, host: Host) {
+        let settings = host
+            .settings::<Settings>()
+            .unwrap_or_else(|e| {
+                log(&host, LogLevel::Warning, &format!("Settings reset: {e}"));
+                Settings::default()
+            })
+            .normalized();
+        self.options
+            .set(settings.min_interval_ms, settings.black_turns_off);
+        {
+            let mut state = self.shared.state();
+            state.host = Some(host.clone());
+            state.settings = settings.clone();
+        }
+        let events: Arc<dyn Events> = self.shared.clone();
+        match Client::spawn(events, self.options.clone()) {
+            Ok(client) => {
+                client.configure(settings.nodes, settings.discovery);
+                *self.client() = Some(client);
+            }
+            Err(e) => log(&host, LogLevel::Error, &format!("Cannot start: {e}")),
+        }
+    }
+
+    fn unload(&self) {
+        // Joined outside the state lock: the client thread may be waiting for it.
+        let client = self.client().take();
+        drop(client);
+        let mut state = self.shared.state();
+        state.devices.clear(); // dropping a device removes it from OpenRGB
+        state.lights.clear();
+        state.nodes.clear();
+    }
+
+    fn ui(&self) -> Option<Form> {
+        let state = self.shared.state();
+        Some(form::build(
+            &state.settings,
+            "",
+            state.node_rows(),
+            state.lights.values().map(|l| &l.info),
+        ))
+    }
+
+    fn on_ui_event(&self, event: Event) {
+        match event.id.as_str() {
+            form::SAVE => {
+                let mut settings = self.settings();
+                form::apply_options(&mut settings, &event);
+                self.apply_settings(settings);
+                self.update_ui(&Update::text(form::STATUS, "Saved."));
+            }
+            form::NODE_SAVE => {
+                let status = self.save_node(&event);
+                self.update_ui(&Update::text(form::NODE_STATUS, status));
+            }
+            form::NODE_REMOVE => {
+                let status = self.remove_node(&event);
+                self.update_ui(&Update::text(form::NODE_STATUS, status));
+            }
+            form::NODES => self.toggled(&event, Settings::set_node_enabled),
+            form::LIGHTS => self.toggled(&event, Settings::set_shown),
+            _ => {}
+        }
+    }
+}
+
+export_plugin!(EsphomePlugin::default());
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::fake_host;
+    use serde_json::json;
+
+    const KEY: &str = "AAECAwQFBgcICRAREhMUFRYXGBkgISIjJCUmJygpMDE=";
+
+    fn event(id: &str, values: &serde_json::Value) -> Event {
+        serde_json::from_value(json!({"id": id, "event": "clicked", "values": values})).unwrap()
+    }
+
+    /// A loaded plugin without nodes or discovery, so nothing touches the network.
+    fn loaded() -> (EsphomePlugin, Arc<state::tests::FakeData>) {
+        let (host, data) = fake_host();
+        *data.settings.lock().unwrap() = json!({"discovery": false}).to_string();
+        let plugin = EsphomePlugin::default();
+        plugin.load(host);
+        (plugin, data)
+    }
+
+    fn stored(data: &state::tests::FakeData) -> serde_json::Value {
+        serde_json::from_str(&data.settings.lock().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn saving_a_node_keeps_secrets_out_of_the_tab_and_log() {
+        let (plugin, data) = loaded();
+        plugin.on_ui_event(event(
+            form::NODE_SAVE,
+            &json!({"node_address": "192.0.2.1:6053", "node_key": KEY, "node_password": ""}),
+        ));
+        let s = stored(&data);
+        assert_eq!(s["nodes"][0]["address"], "192.0.2.1:6053");
+        assert_eq!(s["nodes"][0]["encryption_key"], KEY);
+
+        // Saving again without a key keeps it; the key fields are cleared after saving.
+        plugin.on_ui_event(event(
+            form::NODE_SAVE,
+            &json!({"node_address": "192.0.2.1"}),
+        ));
+        assert_eq!(stored(&data)["nodes"][0]["encryption_key"], KEY);
+        let ui = data.ui.lock().unwrap().join("\n");
+        assert!(ui.contains(r#"{"id":"node_key","value":""}"#), "{ui}");
+        assert!(!ui.contains(KEY));
+        assert!(!data.logs.lock().unwrap().iter().any(|l| l.contains(KEY)));
+        plugin.unload();
+    }
+
+    #[test]
+    fn invalid_node_input_is_rejected() {
+        let (plugin, data) = loaded();
+        plugin.on_ui_event(event(form::NODE_SAVE, &json!({"node_address": "a b"})));
+        plugin.on_ui_event(event(
+            form::NODE_SAVE,
+            &json!({"node_address": "desk", "node_key": "short"}),
+        ));
+        plugin.on_ui_event(event(form::NODE_REMOVE, &json!({"node_address": "desk"})));
+        assert_eq!(plugin.settings().nodes, vec![]);
+        let ui = data.ui.lock().unwrap().join("\n");
+        assert!(ui.contains("Enter an address"), "{ui}");
+        assert!(ui.contains("not valid base64"), "{ui}");
+        assert!(ui.contains("No saved node"), "{ui}");
+        plugin.unload();
+    }
+
+    #[test]
+    fn options_toggles_and_removal() {
+        let (plugin, data) = loaded();
+        plugin.on_ui_event(event(
+            form::SAVE,
+            &json!({"interval": 120, "discovery": false, "sync": false, "black_off": false}),
+        ));
+        assert_eq!(plugin.options.interval_ms(), 120);
+        assert!(!plugin.options.mapping().black_turns_off);
+
+        plugin.on_ui_event(event(
+            form::NODE_SAVE,
+            &json!({"node_address": "desk.local"}),
+        ));
+        let toggle = |id: &str, key: &str| {
+            serde_json::from_value::<Event>(
+                json!({"id": id, "event": "toggled", "key": key, "checked": false, "values": {}}),
+            )
+            .unwrap()
+        };
+        plugin.on_ui_event(toggle(form::NODES, "desk"));
+        plugin.on_ui_event(toggle(form::LIGHTS, "desk/strip"));
+        let s = stored(&data);
+        assert_eq!(s["nodes"][0]["enabled"], false);
+        assert_eq!(s["excluded"], json!(["desk/strip"]));
+        assert_eq!(s["sync_from_node"], false);
+
+        plugin.on_ui_event(event(form::NODE_REMOVE, &json!({"node_address": "DESK"})));
+        assert_eq!(plugin.settings().nodes, vec![]);
+        assert!(plugin.ui().is_some());
+        plugin.unload();
+    }
+}
