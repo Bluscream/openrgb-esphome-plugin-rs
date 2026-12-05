@@ -596,7 +596,7 @@ dependencies = [
 [[package]]
 name = "openrgb-plugin"
 version = "0.1.0"
-source = "git+https://github.com/Bluscream/openrgb-plugin-rs#a4e22ff09ae308bbbfebbfc58fb208f38a7ca00a"
+source = "git+https://github.com/Bluscream/openrgb-plugin-rs#f10465f0710962866c5e2654a86feccf236fdb8d"
 dependencies = [
  "openrgb-plugin-core",
  "serde_json",
@@ -605,7 +605,7 @@ dependencies = [
 [[package]]
 name = "openrgb-plugin-build"
 version = "0.1.0"
-source = "git+https://github.com/Bluscream/openrgb-plugin-rs#a4e22ff09ae308bbbfebbfc58fb208f38a7ca00a"
+source = "git+https://github.com/Bluscream/openrgb-plugin-rs#f10465f0710962866c5e2654a86feccf236fdb8d"
 dependencies = [
  "cc",
  "qt-build-utils",
@@ -616,7 +616,7 @@ dependencies = [
 [[package]]
 name = "openrgb-plugin-core"
 version = "0.1.0"
-source = "git+https://github.com/Bluscream/openrgb-plugin-rs#a4e22ff09ae308bbbfebbfc58fb208f38a7ca00a"
+source = "git+https://github.com/Bluscream/openrgb-plugin-rs#f10465f0710962866c5e2654a86feccf236fdb8d"
 dependencies = [
  "serde",
  "serde_json",

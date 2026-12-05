@@ -49,13 +49,7 @@ pub fn apply_options(settings: &mut Settings, event: &Event) {
 
 /// Clears a text or password input.
 pub fn clear(id: &str) -> Update {
-    Update {
-        id: id.to_owned(),
-        text: None,
-        value: Some(Value::String(String::new())),
-        rows: None,
-        enabled: None,
-    }
+    Update::value(id, Value::String(String::new()))
 }
 
 pub fn node_rows<'a>(nodes: impl IntoIterator<Item = NodeRow<'a>>) -> Vec<Row> {
