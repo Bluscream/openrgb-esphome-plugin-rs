@@ -11,7 +11,7 @@ in one hop. For lights that are not ESPHome, see
 Built on [openrgb-plugin-rs](https://github.com/Bluscream/openrgb-plugin-rs); the native API client is
 [esphome-client](https://github.com/daanoz/esphome-client).
 
-![ESPHome tab](docs/tab.png)
+![ESPHome tab connected to a node with one RGB light](docs/screenshots/tab-esphome-connected.png)
 
 <details><summary><b>Click to show the screenshots</b></summary>
 
@@ -27,7 +27,7 @@ Regenerate with `pwsh tools/screenshots.ps1` after a release build. It runs a se
 </details>
 
 > [!NOTE]
-> This project was written largely by AI coding agents (Anthropic's Claude) under the maintainer's direction and review. It is tested (see the test sections), but expect rough edges; issues and reports are welcome.
+> This project was written largely by AI coding agents (Anthropic's Claude) under the maintainer's direction and review. It has unit tests and an optional live test (see *Build*), but expect rough edges; issues and reports are welcome.
 
 ## Features
 
