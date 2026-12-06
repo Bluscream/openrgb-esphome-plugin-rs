@@ -1,3 +1,15 @@
+<p align="center"><img src="docs/banner.png" alt="OpenRGB ESPHome Plugin (Rust)" width="100%"></p>
+
+<p align="center">
+  <a href="https://github.com/Bluscream/openrgb-esphome-plugin-rs/releases/latest"><img src="https://img.shields.io/github/v/release/Bluscream/openrgb-esphome-plugin-rs" alt="Latest release"></a>
+  <a href="https://github.com/Bluscream/openrgb-esphome-plugin-rs/releases"><img src="https://img.shields.io/github/downloads/Bluscream/openrgb-esphome-plugin-rs/total" alt="Downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Bluscream/openrgb-esphome-plugin-rs" alt="Licence"></a>
+  <a href="https://github.com/Bluscream/openrgb-esphome-plugin-rs/commits/main"><img src="https://img.shields.io/github/last-commit/Bluscream/openrgb-esphome-plugin-rs" alt="Last commit"></a>
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-2024_edition-CE422B?logo=rust" alt="Rust"></a>
+  <a href="https://openrgb.org"><img src="https://img.shields.io/badge/OpenRGB_plugin_API-5-5B2C83" alt="OpenRGB plugin API 5"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/platform-Windows_x64_(Linux_pending)-0078D6" alt="Platform: Windows x64, Linux pending"></a>
+</p>
+
 # OpenRGB ESPHome Plugin (Rust)
 
 Makes every [ESPHome](https://esphome.io/) RGB light an [OpenRGB](https://openrgb.org/) device. Colour them from
@@ -10,8 +22,6 @@ in one hop. For lights that are not ESPHome, see
 
 Built on [openrgb-plugin-rs](https://github.com/Bluscream/openrgb-plugin-rs); the native API client is
 [esphome-client](https://github.com/daanoz/esphome-client).
-
-![ESPHome tab connected to a node with one RGB light](docs/screenshots/tab-esphome-connected.png)
 
 <details><summary><b>Click to show the screenshots</b></summary>
 
