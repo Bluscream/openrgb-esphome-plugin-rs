@@ -123,12 +123,12 @@ keys. This plugin uses the zeroconf route plus manual addresses; it does not rea
 
 <table>
 <tr><th colspan="2">Plugin tab</th></tr>
-<tr><td colspan="2"><img src="docs/screenshots/tab-esphome.png" alt="ESPHome tab (one placeholder node, discovery off)"><br>ESPHome tab (one placeholder node, discovery off)</td></tr>
-<tr><th colspan="2">Settings &gt; Plugins</th></tr>
-<tr><td colspan="2"><img src="docs/screenshots/plugin-list.png" alt="Plugin list entry"><br>The plugin's entry with its icon</td></tr>
+<tr><td><img src="docs/screenshots/tab-esphome.png" alt="ESPHome tab with one placeholder node (not reachable)" width="400"><br>ESPHome tab with one placeholder node (not reachable)</td></tr>
+<tr><th colspan="2">OpenRGB</th></tr>
+<tr><td><img src="docs/screenshots/plugin-list.png" alt="The plugin's entry in Settings > Plugins" width="400"><br>The plugin's entry in Settings > Plugins</td></tr>
 </table>
 
-Regenerate with `pwsh tools/screenshots.ps1` after a release build: it runs a separate OpenRGB with a throwaway configuration and placeholder settings.
+Regenerate with `pwsh tools/screenshots.ps1` after a release build. It runs a separate OpenRGB with a throwaway configuration and placeholder data (`tools/screenshots/`), so nothing personal shows up.
 
 </details>
 
