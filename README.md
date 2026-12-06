@@ -119,6 +119,19 @@ keys. This plugin uses the zeroconf route plus manual addresses; it does not rea
 - Uses ESPHome API 1.16 messages; newer nodes work as long as the light messages stay compatible (unknown messages
   are skipped).
 
+<details><summary>Screenshots</summary>
+
+<table>
+<tr><th colspan="2">Plugin tab</th></tr>
+<tr><td colspan="2"><img src="docs/screenshots/tab-esphome.png" alt="ESPHome tab (one placeholder node, discovery off)"><br>ESPHome tab (one placeholder node, discovery off)</td></tr>
+<tr><th colspan="2">Settings &gt; Plugins</th></tr>
+<tr><td colspan="2"><img src="docs/screenshots/plugin-list.png" alt="Plugin list entry"><br>The plugin's entry with its icon</td></tr>
+</table>
+
+Regenerate with `pwsh tools/screenshots.ps1` after a release build: it runs a separate OpenRGB with a throwaway configuration and placeholder settings.
+
+</details>
+
 ## Build
 
 Needs the MSVC Rust toolchain on Windows (GCC/Clang on Linux) and **Qt 6 matching your OpenRGB**:
