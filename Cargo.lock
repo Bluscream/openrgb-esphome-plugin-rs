@@ -582,7 +582,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openrgb-esphome-plugin-rs"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "esphome-client",
@@ -595,8 +595,8 @@ dependencies = [
 
 [[package]]
 name = "openrgb-plugin"
-version = "0.1.0"
-source = "git+https://github.com/Bluscream/openrgb-plugin-rs#f10465f0710962866c5e2654a86feccf236fdb8d"
+version = "0.2.0"
+source = "git+https://github.com/Bluscream/openrgb-plugin-rs?tag=v0.2.0#43eaa049565e417cc716bc438fbeec9a09c88380"
 dependencies = [
  "openrgb-plugin-core",
  "serde_json",
@@ -604,8 +604,8 @@ dependencies = [
 
 [[package]]
 name = "openrgb-plugin-build"
-version = "0.1.0"
-source = "git+https://github.com/Bluscream/openrgb-plugin-rs#f10465f0710962866c5e2654a86feccf236fdb8d"
+version = "0.2.0"
+source = "git+https://github.com/Bluscream/openrgb-plugin-rs?tag=v0.2.0#43eaa049565e417cc716bc438fbeec9a09c88380"
 dependencies = [
  "cc",
  "qt-build-utils",
@@ -615,8 +615,8 @@ dependencies = [
 
 [[package]]
 name = "openrgb-plugin-core"
-version = "0.1.0"
-source = "git+https://github.com/Bluscream/openrgb-plugin-rs#f10465f0710962866c5e2654a86feccf236fdb8d"
+version = "0.2.0"
+source = "git+https://github.com/Bluscream/openrgb-plugin-rs?tag=v0.2.0#43eaa049565e417cc716bc438fbeec9a09c88380"
 dependencies = [
  "serde",
  "serde_json",

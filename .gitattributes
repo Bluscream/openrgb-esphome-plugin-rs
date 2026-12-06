@@ -1,0 +1,2 @@
+tools/install.sh text eol=lf
+tools/install.ps1 text eol=crlf
