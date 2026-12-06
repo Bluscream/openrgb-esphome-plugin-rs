@@ -1,10 +1,10 @@
 [package]
 name = "openrgb-esphome-plugin-rs"
 description = "OpenRGB plugin (Rust) that drives ESPHome RGB lights directly over the ESPHome native API"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 rust-version = "1.88"
-license = "GPL-2.0-or-later"
+license = "0BSD"
 repository = "https://github.com/Bluscream/openrgb-esphome-plugin-rs"
 publish = false
 
@@ -15,7 +15,7 @@ crate-type = ["cdylib"]
 doctest = false
 
 [dependencies]
-openrgb-plugin = { git = "https://github.com/Bluscream/openrgb-plugin-rs", tag = "v0.2.0" }
+openrgb-plugin = { git = "https://github.com/Bluscream/openrgb-plugin-rs", tag = "v0.2.1" }
 # Pinned to the head of daanoz/esphome-client PR #29 ("Harden framed transport"), not the 0.2.1
 # release: 0.2.1's Noise decoder panics when a TCP read ends 1-3 bytes before the end of a frame
 # (it compares the buffer against the payload length without the 3-byte header) and swallows
@@ -27,7 +27,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt", "time", "sync", "macros", "net"] }
 
 [build-dependencies]
-openrgb-plugin-build = { git = "https://github.com/Bluscream/openrgb-plugin-rs", tag = "v0.2.0" }
+openrgb-plugin-build = { git = "https://github.com/Bluscream/openrgb-plugin-rs", tag = "v0.2.1" }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
