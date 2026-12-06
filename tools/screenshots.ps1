@@ -184,6 +184,10 @@ function Invoke-MenuItem([string] $Name) {
 }
 
 $config = Join-Path $env:ProgramData 'openrgb-shots'
+# A screenshot instance left over from an aborted run (only that one: matched by its --config).
+Get-CimInstance Win32_Process -Filter "Name = 'OpenRGB.exe'" |
+    Where-Object { $_.CommandLine -like "*--config*$config*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force; Start-Sleep -Seconds 1 }
 if (Test-Path -LiteralPath $config) { Remove-Item -LiteralPath $config -Recurse -Force }
 New-Item -ItemType Directory -Path (Join-Path $config 'plugins'), (Join-Path $config 'profiles') | Out-Null
 Copy-Item -LiteralPath $source -Destination (Join-Path $config 'plugins')
