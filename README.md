@@ -124,6 +124,14 @@ Stored in `OpenRGB.json` under `EsphomePlugin`:
 Keys and passwords are stored in plain text in `OpenRGB.json`, as OpenRGB has no secret store. They are never
 written to the log or shown in the tab.
 
+## Profiles
+
+Tick the plugin under "Include In Profile" when saving an OpenRGB profile to store, with the profile: the hidden
+lights, the command interval, "sync from node", "black turns off" and which nodes are enabled (keyed by node
+name). Loading the profile applies these, adds or removes the light devices and saves them as the current
+settings. Node addresses, encryption keys and passwords are never written into a profile. Profile data from an
+unknown version or in an unexpected shape is ignored and logged.
+
 ## How Home Assistant finds ESPHome nodes, and what this plugin does
 
 Home Assistant's ESPHome integration discovers nodes through zeroconf (`_esphomelib._tcp.local.`, the TXT record

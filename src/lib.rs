@@ -15,6 +15,7 @@ mod light;
 mod live_test;
 mod mapping;
 mod node;
+mod profile;
 mod queue;
 mod session;
 mod settings;
@@ -228,6 +229,29 @@ impl Plugin for EsphomePlugin {
             _ => {}
         }
     }
+
+    fn on_profile_load(&self, data: serde_json::Value) {
+        let current = self.settings();
+        match profile::apply(&current, &data) {
+            Ok(settings) => {
+                // Stored like a tab change, so a restart keeps what the profile set.
+                self.apply_settings(settings.clone());
+                self.update_ui(&Update::value(form::INTERVAL, settings.min_interval_ms));
+                self.update_ui(&Update::value(form::SYNC, settings.sync_from_node));
+                self.update_ui(&Update::value(form::BLACK_OFF, settings.black_turns_off));
+                self.update_ui(&Update::text(form::STATUS, "Profile loaded."));
+            }
+            Err(why) => {
+                if let Some(host) = &self.shared.state().host {
+                    log(host, LogLevel::Info, &format!("Profile not applied: {why}"));
+                }
+            }
+        }
+    }
+
+    fn on_profile_save(&self) -> serde_json::Value {
+        profile::save(&self.settings())
+    }
 }
 
 export_plugin!(EsphomePlugin::default());
@@ -328,6 +352,41 @@ mod tests {
         plugin.on_ui_event(event(form::NODE_REMOVE, &json!({"node_address": "DESK"})));
         assert_eq!(plugin.settings().nodes, vec![]);
         assert!(plugin.ui().is_some());
+        plugin.unload();
+    }
+
+    #[test]
+    fn profile_hooks_restore_and_persist() {
+        let (plugin, data) = loaded();
+        plugin.on_ui_event(event(
+            form::NODE_SAVE,
+            &json!({"node_address": "192.0.2.1:6053", "node_key": KEY}),
+        ));
+        let saved = plugin.on_profile_save();
+        assert!(!saved.to_string().contains(KEY));
+        assert!(!saved.to_string().contains("192.0.2.1:6053"));
+
+        plugin.on_ui_event(event(
+            form::SAVE,
+            &json!({"interval": 300, "sync": false, "black_off": false}),
+        ));
+        plugin.on_profile_about_to_load();
+        plugin.on_profile_load(saved);
+        let s = stored(&data);
+        assert_eq!(s["min_interval_ms"], 50);
+        assert_eq!(s["sync_from_node"], true);
+        assert_eq!(s["nodes"][0]["encryption_key"], KEY, "secrets kept");
+        assert!(
+            data.ui
+                .lock()
+                .unwrap()
+                .join("\n")
+                .contains("Profile loaded.")
+        );
+
+        plugin.on_profile_load(json!({"version": 99}));
+        plugin.on_profile_load(serde_json::Value::Null);
+        assert_eq!(stored(&data)["min_interval_ms"], 50);
         plugin.unload();
     }
 }
