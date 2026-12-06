@@ -13,6 +13,9 @@ Built on [openrgb-plugin-rs](https://github.com/Bluscream/openrgb-plugin-rs); th
 
 ![ESPHome tab](docs/tab.png)
 
+> [!NOTE]
+> This project was written largely by AI coding agents (Anthropic's Claude) under the maintainer's direction and review. It is tested (see the test sections), but expect rough edges; issues and reports are welcome.
+
 ## Features
 
 - **Finds nodes over mDNS** (`_esphomelib._tcp`, like Home Assistant's zeroconf discovery) and connects to any you
