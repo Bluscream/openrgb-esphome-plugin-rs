@@ -119,7 +119,9 @@ keys. This plugin uses the zeroconf route plus manual addresses; it does not rea
 - Uses ESPHome API 1.16 messages; newer nodes work as long as the light messages stay compatible (unknown messages
   are skipped).
 
-<details><summary>Screenshots</summary>
+## Screenshots
+
+<details><summary><b>Click to show the screenshots</b></summary>
 
 <table>
 <tr><th colspan="2">Plugin tab</th></tr>
