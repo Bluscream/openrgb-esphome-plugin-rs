@@ -20,7 +20,7 @@ openrgb-plugin = { git = "https://github.com/Bluscream/openrgb-plugin-rs", tag =
 # release: 0.2.1's Noise decoder panics when a TCP read ends 1-3 bytes before the end of a frame
 # (it compares the buffer against the payload length without the 3-byte header) and swallows
 # decoder errors. Switch back to a crates.io version once a release contains that PR.
-esphome-client = { git = "https://github.com/daanoz/esphome-client", rev = "fac7a5c7432370aeb3ed34f8f1d879679a5ec5a0", default-features = false, features = ["discovery", "api-1-16"] }
+esphome-client = { git = "https://github.com/daanoz/esphome-client", rev = "e5922422b6fff7d86277e3a5a260a108bfc213d1", default-features = false, features = ["discovery", "api-1-16"] }
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
