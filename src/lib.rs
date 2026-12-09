@@ -82,7 +82,7 @@ impl EsphomePlugin {
 
     /// Stores where a tab splitter came to rest. Only saves: nothing to reconnect or re-sync.
     fn save_layout(&self, event: &Event) {
-        let Some(sizes) = form::resized(event) else {
+        let Some(sizes) = event.resized(&event.id, 2) else {
             return;
         };
         let mut state = self.shared.state();
