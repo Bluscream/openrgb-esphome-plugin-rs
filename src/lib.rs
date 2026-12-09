@@ -80,6 +80,28 @@ impl EsphomePlugin {
         }
     }
 
+    /// Stores where a tab splitter came to rest. Only saves: nothing to reconnect or re-sync.
+    fn save_layout(&self, event: &Event) {
+        let Some(sizes) = form::resized(event) else {
+            return;
+        };
+        let mut state = self.shared.state();
+        if event.id == form::COLUMNS {
+            state.settings.tab_columns = sizes;
+        } else {
+            state.settings.tab_rows = sizes;
+        }
+        if let Some(host) = &state.host
+            && let Err(e) = host.save_settings(&state.settings)
+        {
+            log(
+                host,
+                LogLevel::Error,
+                &format!("Saving settings failed: {e}"),
+            );
+        }
+    }
+
     fn settings(&self) -> Settings {
         self.shared.state().settings.clone()
     }
@@ -226,6 +248,7 @@ impl Plugin for EsphomePlugin {
             }
             form::NODES => self.toggled(&event, Settings::set_node_enabled),
             form::LIGHTS => self.toggled(&event, Settings::set_shown),
+            form::COLUMNS | form::ROWS if event.event == "resized" => self.save_layout(&event),
             _ => {}
         }
     }
@@ -352,6 +375,28 @@ mod tests {
         plugin.on_ui_event(event(form::NODE_REMOVE, &json!({"node_address": "DESK"})));
         assert_eq!(plugin.settings().nodes, vec![]);
         assert!(plugin.ui().is_some());
+        plugin.unload();
+    }
+
+    #[test]
+    fn dragged_splitters_are_saved_and_restored() {
+        let (plugin, data) = loaded();
+        let resized = |id: &str, value: serde_json::Value| {
+            serde_json::from_value::<Event>(
+                json!({"id": id, "event": "resized", "value": value, "values": {}}),
+            )
+            .unwrap()
+        };
+        plugin.on_ui_event(resized(form::COLUMNS, json!([380, 900])));
+        plugin.on_ui_event(resized(form::ROWS, json!([200, 450])));
+        plugin.on_ui_event(resized(form::ROWS, json!([200]))); // incomplete: ignored
+        let s = stored(&data);
+        assert_eq!(s["tab_columns"], json!([380, 900]));
+        assert_eq!(s["tab_rows"], json!([200, 450]));
+
+        let ui = serde_json::to_value(plugin.ui().unwrap()).unwrap();
+        assert_eq!(ui["items"][0]["sizes"], json!([380, 900]));
+        assert_eq!(ui["items"][0]["items"][1]["sizes"], json!([200, 450]));
         plugin.unload();
     }
 

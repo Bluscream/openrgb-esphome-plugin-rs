@@ -72,6 +72,11 @@ pub struct Settings {
     pub black_turns_off: bool,
     /// Lights the user hid, as `<node name>/<object id>`.
     pub excluded: BTreeSet<String>,
+    /// Tab layout: widths of the left (options, node form) and right (tables) columns, as
+    /// last dragged; empty until the handle is first moved.
+    pub tab_columns: Vec<u32>,
+    /// Tab layout: heights of the Nodes and Lights panes, as last dragged.
+    pub tab_rows: Vec<u32>,
 }
 
 impl Default for Settings {
@@ -83,6 +88,8 @@ impl Default for Settings {
             sync_from_node: true,
             black_turns_off: true,
             excluded: BTreeSet::new(),
+            tab_columns: Vec::new(),
+            tab_rows: Vec::new(),
         }
     }
 }
@@ -97,6 +104,8 @@ impl std::fmt::Debug for Settings {
             .field("sync_from_node", &self.sync_from_node)
             .field("black_turns_off", &self.black_turns_off)
             .field("excluded", &self.excluded)
+            .field("tab_columns", &self.tab_columns)
+            .field("tab_rows", &self.tab_rows)
             .finish()
     }
 }
@@ -245,6 +254,8 @@ mod tests {
             sync_from_node: false,
             black_turns_off: false,
             excluded: ["desk/strip".into()].into(),
+            tab_columns: vec![420, 900],
+            tab_rows: vec![160, 400],
         };
         let value = serde_json::to_value(&s).unwrap();
         assert_eq!(value["nodes"][0]["address"], "192.168.1.5:6053");

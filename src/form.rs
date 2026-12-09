@@ -4,7 +4,7 @@ use crate::client::NodeStatus;
 use crate::light::LightInfo;
 use crate::node::Target;
 use crate::settings::{MIN_INTERVAL_CEILING_MS, MIN_INTERVAL_FLOOR_MS, Settings};
-use openrgb_plugin::ui::{Event, Form, Item, Row, Update};
+use openrgb_plugin::ui::{Event, Form, Item, Row, Split, Update};
 use serde_json::Value;
 
 pub const INTERVAL: &str = "interval";
@@ -21,6 +21,15 @@ pub const NODE_SAVE: &str = "node_save";
 pub const NODE_REMOVE: &str = "node_remove";
 pub const NODE_STATUS: &str = "node_status";
 pub const LIGHTS: &str = "lights";
+/// Splitter between the left column (options, node form) and the tables.
+pub const COLUMNS: &str = "columns";
+/// Splitter between the Nodes and Lights tables.
+pub const ROWS: &str = "rows";
+
+/// Smallest widths of the left column and the tables.
+const MIN_COLUMNS: [u32; 2] = [260, 360];
+/// Smallest heights of the Nodes and Lights panes.
+const MIN_ROWS: [u32; 2] = [90, 140];
 
 /// What the tab shows about one node.
 pub struct NodeRow<'a> {
@@ -202,71 +211,111 @@ fn node_form() -> Item {
     }
 }
 
+/// Pane sizes to start with: the saved ones when complete (kept above the minimums), else
+/// none, so Qt sizes the panes from their contents.
+fn pane_sizes(saved: &[u32], min: [u32; 2]) -> Vec<u32> {
+    if saved.len() == min.len() && saved.iter().all(|s| *s > 0) {
+        saved.iter().zip(min).map(|(s, m)| (*s).max(m)).collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The pane sizes a splitter's `resized` event reports, if there is one per pane.
+pub fn resized(event: &Event) -> Option<Vec<u32>> {
+    let sizes: Vec<u32> = event
+        .value
+        .as_ref()?
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.as_u64().and_then(|s| u32::try_from(s).ok()))
+        .collect();
+    (sizes.len() == 2).then_some(sizes)
+}
+
+fn nodes_group(nodes: Vec<Row>) -> Item {
+    Item::Group {
+        title: "Nodes".into(),
+        form: false,
+        stretch: false,
+        items: vec![Item::Table {
+            id: NODES.into(),
+            columns: vec![
+                "Use".into(),
+                "Node".into(),
+                "Address".into(),
+                "Found by".into(),
+                "Encryption".into(),
+                "Status".into(),
+            ],
+            rows: nodes,
+            // Fills the pane, whose height the splitter sets.
+            stretch: true,
+        }],
+    }
+}
+
+fn lights_group(lights: Vec<Row>) -> Item {
+    Item::Group {
+        title: "Lights".into(),
+        form: false,
+        stretch: true,
+        items: vec![
+            Item::Label {
+                id: String::new(),
+                text: "Every ESPHome light with an RGB colour mode becomes a one-LED OpenRGB \
+                       device. Untick a light to hide it from OpenRGB."
+                    .into(),
+            },
+            Item::Table {
+                id: LIGHTS.into(),
+                columns: vec![
+                    "Show".into(),
+                    "Light".into(),
+                    "Node".into(),
+                    "Colour mode".into(),
+                    "State".into(),
+                ],
+                rows: lights,
+                stretch: true,
+            },
+        ],
+    }
+}
+
 pub fn build<'a>(
     settings: &Settings,
     status: &str,
     nodes: impl IntoIterator<Item = NodeRow<'a>>,
     lights: impl IntoIterator<Item = &'a LightInfo>,
 ) -> Form {
-    // Settings and the node editor on the left at their natural width, the tables on the right.
+    // Settings and the node editor on the left, the tables on the right; both handles drag,
+    // and the sizes they rest at are kept in the settings.
     Form {
-        items: vec![Item::Columns {
-            stretch: true,
+        items: vec![Item::Split(Split {
+            id: COLUMNS.into(),
             items: vec![
                 Item::Stack {
                     stretch: false,
                     items: vec![options_group(settings, status), node_form()],
                 },
-                Item::Stack {
-                    stretch: true,
+                Item::Split(Split {
+                    id: ROWS.into(),
                     items: vec![
-                        Item::Group {
-                            title: "Nodes".into(),
-                            form: false,
-                            stretch: false,
-                            items: vec![Item::Table {
-                                id: NODES.into(),
-                                columns: vec![
-                                    "Use".into(),
-                                    "Node".into(),
-                                    "Address".into(),
-                                    "Found by".into(),
-                                    "Encryption".into(),
-                                    "Status".into(),
-                                ],
-                                rows: node_rows(nodes),
-                                stretch: false,
-                            }],
-                        },
-                        Item::Group {
-                            title: "Lights".into(),
-                            form: false,
-                            stretch: true,
-                            items: vec![
-                    Item::Label {
-                        id: String::new(),
-                        text: "Every ESPHome light with an RGB colour mode becomes a one-LED \
-                               OpenRGB device. Untick a light to hide it from OpenRGB."
-                            .into(),
-                    },
-                    Item::Table {
-                        id: LIGHTS.into(),
-                        columns: vec![
-                            "Show".into(),
-                            "Light".into(),
-                            "Node".into(),
-                            "Colour mode".into(),
-                            "State".into(),
-                        ],
-                        rows: light_rows(settings, lights),
-                        stretch: true,
-                    },
-                ],
-                        },
+                        nodes_group(node_rows(nodes)),
+                        lights_group(light_rows(settings, lights)),
                     ],
-                },
+                    sizes: pane_sizes(&settings.tab_rows, MIN_ROWS),
+                    min_sizes: MIN_ROWS.to_vec(),
+                    vertical: true,
+                    stretch: true,
+                }),
             ],
-        }],
+            sizes: pane_sizes(&settings.tab_columns, MIN_COLUMNS),
+            min_sizes: MIN_COLUMNS.to_vec(),
+            vertical: false,
+            stretch: true,
+        })],
     }
 }
 
@@ -361,12 +410,46 @@ mod tests {
     }
 
     #[test]
+    fn panes_split_and_keep_saved_sizes_above_the_minimum() {
+        let value = |s: &Settings| serde_json::to_value(build(s, "", [], [])).unwrap();
+        let fresh = value(&Settings::default());
+        let columns = &fresh["items"][0];
+        assert_eq!(columns["kind"], "split");
+        assert_eq!(columns["id"], COLUMNS);
+        assert_eq!(columns["vertical"], false);
+        assert_eq!(
+            columns["sizes"],
+            serde_json::json!([]),
+            "Qt sizes a fresh tab"
+        );
+        let rows = &columns["items"][1];
+        assert_eq!(rows["kind"], "split");
+        assert_eq!(rows["id"], ROWS);
+        assert_eq!(rows["vertical"], true);
+        assert_eq!(rows["items"][0]["title"], "Nodes");
+        assert_eq!(rows["items"][1]["title"], "Lights");
+
+        let saved = Settings {
+            tab_columns: vec![10, 900],
+            tab_rows: vec![300, 0],
+            ..Settings::default()
+        };
+        let restored = value(&saved);
+        assert_eq!(restored["items"][0]["sizes"], serde_json::json!([260, 900]));
+        assert_eq!(
+            restored["items"][0]["items"][1]["sizes"],
+            serde_json::json!([]),
+            "an unset pane drops the saved rows"
+        );
+    }
+
+    #[test]
     fn secrets_use_password_fields_and_start_empty() {
         let s = Settings::default();
         let form = build(&s, "", [], []);
         let json = serde_json::to_string(&form).unwrap();
         let value: Value = serde_json::from_str(&json).unwrap();
-        // Columns > left stack > node form
+        // Column split > left stack > node form
         let node_form = &value["items"][0]["items"][0]["items"][1]["items"];
         for id in [NODE_KEY, NODE_PASSWORD] {
             let item = node_form
