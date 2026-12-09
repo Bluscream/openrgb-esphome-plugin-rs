@@ -333,7 +333,7 @@ dependencies = [
 [[package]]
 name = "esphome-client"
 version = "0.2.1"
-source = "git+https://github.com/daanoz/esphome-client?rev=fac7a5c7432370aeb3ed34f8f1d879679a5ec5a0#fac7a5c7432370aeb3ed34f8f1d879679a5ec5a0"
+source = "git+https://github.com/daanoz/esphome-client?rev=e5922422b6fff7d86277e3a5a260a108bfc213d1#e5922422b6fff7d86277e3a5a260a108bfc213d1"
 dependencies = [
  "base64",
  "mdns-sd",
