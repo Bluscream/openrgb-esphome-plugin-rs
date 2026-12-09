@@ -161,6 +161,32 @@ impl EsphomePlugin {
         format!("Removed {address}.")
     }
 
+    /// A click on a node row loads it into "Add or change a node". The secrets stay out of
+    /// the form: left empty, saving keeps the stored ones.
+    fn edit_node(&self, event: &Event) {
+        let Some(key) = event.key.as_deref().filter(|k| !k.is_empty()) else {
+            return;
+        };
+        let address = {
+            let state = self.shared.state();
+            match state.settings.node(key) {
+                Some(saved) => saved.address.clone(),
+                // Found over mDNS only: its name is what "Save node" matches it by.
+                None => key.to_owned(),
+            }
+        };
+        self.update_ui(&Update::value(
+            form::NODE_ADDRESS,
+            serde_json::Value::String(address.clone()),
+        ));
+        self.update_ui(&form::clear(form::NODE_KEY));
+        self.update_ui(&form::clear(form::NODE_PASSWORD));
+        self.update_ui(&Update::text(
+            form::NODE_STATUS,
+            format!("Editing {address}. Empty key and password fields keep the stored ones."),
+        ));
+    }
+
     fn toggled(&self, event: &Event, apply: impl FnOnce(&mut Settings, &str, bool)) {
         if let (Some(key), Some(checked)) = (event.key.as_deref(), event.checked) {
             let mut settings = self.settings();
@@ -246,6 +272,7 @@ impl Plugin for EsphomePlugin {
                 let status = self.remove_node(&event);
                 self.update_ui(&Update::text(form::NODE_STATUS, status));
             }
+            form::NODES if event.event == "clicked" => self.edit_node(&event),
             form::NODES => self.toggled(&event, Settings::set_node_enabled),
             form::LIGHTS => self.toggled(&event, Settings::set_shown),
             form::COLUMNS | form::ROWS if event.event == "resized" => self.save_layout(&event),
@@ -325,6 +352,38 @@ mod tests {
         assert!(ui.contains(r#"{"id":"node_key","value":""}"#), "{ui}");
         assert!(!ui.contains(KEY));
         assert!(!data.logs.lock().unwrap().iter().any(|l| l.contains(KEY)));
+        plugin.unload();
+    }
+
+    #[test]
+    fn clicking_a_node_loads_it_into_the_form_without_secrets() {
+        let (plugin, data) = loaded();
+        plugin.on_ui_event(event(
+            form::NODE_SAVE,
+            &json!({"node_address": "Desk.local:6053", "node_key": KEY}),
+        ));
+        data.ui.lock().unwrap().clear();
+        let click = |key: &str| {
+            serde_json::from_value::<Event>(
+                json!({"id": form::NODES, "event": "clicked", "key": key, "values": {}}),
+            )
+            .unwrap()
+        };
+        plugin.on_ui_event(click("desk"));
+        plugin.on_ui_event(click("esphome-closet")); // found over mDNS only
+        let ui = data.ui.lock().unwrap().join("\n");
+        assert!(
+            ui.contains(r#"{"id":"node_address","value":"Desk.local:6053"}"#),
+            "{ui}"
+        );
+        assert!(
+            ui.contains(r#"{"id":"node_address","value":"esphome-closet"}"#),
+            "{ui}"
+        );
+        assert!(ui.contains(r#"{"id":"node_key","value":""}"#), "{ui}");
+        assert!(!ui.contains(KEY));
+        // A click is not a toggle: the node stays enabled.
+        assert_eq!(stored(&data)["nodes"][0]["enabled"], true);
         plugin.unload();
     }
 
