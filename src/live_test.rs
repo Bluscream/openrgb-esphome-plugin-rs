@@ -5,6 +5,11 @@
 //! ESPHOME_LIVE_ADDRESS=host:port          node to use
 //! ESPHOME_LIVE_KEY_FILE=path              file holding the node's encryption key (optional)
 //! ESPHOME_LIVE_OBJECT=desk_rgb_led_strip  object id of the light to change
+//! ESPHOME_LIVE_DIRECT=ip:port             what the test's own state reads connect to
+//!                                         (optional; default ESPHOME_LIVE_ADDRESS)
+//! ESPHOME_LIVE_DISCOVERY=1               let the plugin browse mDNS, as the tab's default
+//!                                         does (a typed name then connects to the announced
+//!                                         address; without it, only the OS resolver is used)
 //! cargo test live_ -- --ignored --nocapture
 //! ```
 
@@ -19,7 +24,10 @@ use openrgb_plugin::{Color, Host, Plugin};
 use std::time::{Duration, Instant};
 
 struct Live {
+    /// What the plugin is given, as typed into the tab.
     address: String,
+    /// What the test's own reads and the restore connect to.
+    direct: String,
     key: Option<String>,
     object: String,
 }
@@ -30,15 +38,17 @@ fn live() -> Option<Live> {
     let key = std::env::var("ESPHOME_LIVE_KEY_FILE")
         .ok()
         .map(|path| std::fs::read_to_string(path).unwrap().trim().to_owned());
+    let direct = std::env::var("ESPHOME_LIVE_DIRECT").unwrap_or_else(|_| address.clone());
     Some(Live {
         address,
+        direct,
         key,
         object,
     })
 }
 
 async fn connect(live: &Live) -> EspHomeClient {
-    let mut builder = EspHomeClient::builder().address(&live.address);
+    let mut builder = EspHomeClient::builder().address(&live.direct);
     if let Some(key) = &live.key {
         builder = builder.key(key);
     }
@@ -191,7 +201,7 @@ fn live_round_trip() {
 
     let (host, data) = fake_host();
     *data.settings.lock().unwrap() = serde_json::json!({
-        "discovery": false,
+        "discovery": std::env::var("ESPHOME_LIVE_DISCOVERY").is_ok_and(|v| v == "1"),
         "min_interval_ms": 50,
         "nodes": [{"address": live.address, "encryption_key": live.key.clone().unwrap_or_default()}],
     })
