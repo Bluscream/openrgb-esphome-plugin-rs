@@ -604,8 +604,8 @@ dependencies = [
 
 [[package]]
 name = "openrgb-plugin-build"
-version = "0.2.5"
-source = "git+https://github.com/Bluscream/openrgb-plugin-rs?tag=v0.2.5#7c879b729590cd88f695b8169fd09a3635c640f6"
+version = "0.2.6"
+source = "git+https://github.com/Bluscream/openrgb-plugin-rs?tag=v0.2.6#ef26907bf4d78e2412568448784df0ecd65da4a9"
 dependencies = [
  "cc",
  "qt-build-utils",
