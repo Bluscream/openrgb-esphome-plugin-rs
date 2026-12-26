@@ -1,7 +1,7 @@
 //! One virtual one-LED OpenRGB device per shown ESPHome RGB light.
 
-use crate::light::LightInfo;
-use crate::queue::ColorQueue;
+use crate::light::{LightInfo, LightState};
+use crate::queue::{ColorQueue, Order};
 use openrgb_plugin::{Color, Device, DeviceHandler, DeviceSpec, DeviceType, Host, ZoneSpec};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -19,6 +19,9 @@ fn spec(info: &LightInfo) -> DeviceSpec {
             led_names: vec![info.name.clone()],
             ..ZoneSpec::single("Light")
         }],
+        // The light's own effects, selectable next to "Direct".
+        modes: info.effects.clone(),
+        active_mode: 0,
     }
 }
 
@@ -29,10 +32,12 @@ struct Route {
     available: bool,
 }
 
-/// Turns OpenRGB colour changes into queued colours. Called from any OpenRGB thread, so it
+/// Turns OpenRGB's colour and mode changes into queued orders. Called from any OpenRGB thread, so it
 /// only touches its own state and the (thread-safe) queue.
 struct Handler {
     route: Mutex<Route>,
+    /// The device's modes after "Direct".
+    effects: Vec<String>,
 }
 
 impl Handler {
@@ -49,6 +54,21 @@ impl DeviceHandler for Handler {
         let route = self.lock();
         if route.available {
             route.queue.submit(route.entity_key, color);
+        }
+    }
+
+    fn on_mode(&self, mode: usize, colors: &[Color]) {
+        let Some(index) = mode.checked_sub(1) else {
+            return self.on_colors(colors); // "Direct": back to OpenRGB's colour
+        };
+        let Some(effect) = self.effects.get(index) else {
+            return;
+        };
+        let route = self.lock();
+        if route.available {
+            route
+                .queue
+                .submit(route.entity_key, Order::Effect(effect.clone()));
         }
     }
 }
@@ -75,6 +95,7 @@ impl LightDevice {
                 entity_key: info.entity_key,
                 available: info.available,
             }),
+            effects: info.effects.clone(),
         });
         let device = host.create_device(&spec(info), handler.clone())?;
         device.set_colors(&[info.state.color]);
@@ -83,6 +104,11 @@ impl LightDevice {
             handler,
             name: info.name.clone(),
         })
+    }
+
+    /// Whether the device still offers the light's effects; if not, it has to be created anew.
+    pub fn offers(&self, info: &LightInfo) -> bool {
+        self.handler.effects == info.effects
     }
 
     /// The node (re)listed the light: new route, maybe a new name.
@@ -104,16 +130,29 @@ impl LightDevice {
         self.handler.lock().available = available;
     }
 
-    /// Shows a colour reported by the node. Does not call the handler, so nothing echoes back.
-    pub fn show(&self, color: Color) {
-        self.device.set_colors(&[color]);
+    /// Shows what the node reports. The queue already knows it, so nothing echoes back.
+    pub fn show(&self, state: &LightState) {
+        self.device.set_colors(&[state.color]);
+        let mode = if state.effect.is_empty() {
+            0
+        } else {
+            match self.handler.effects.iter().position(|e| *e == state.effect) {
+                Some(index) => index + 1,
+                None => return,
+            }
+        };
+        let route = self.handler.lock();
+        let settled = route.queue.is_settled(route.entity_key);
+        drop(route); // selecting a mode calls the handler
+        if settled {
+            self.device.set_mode(mode);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::light::LightState;
     use esphome_client::types::ColorMode;
 
     fn info() -> LightInfo {
@@ -123,7 +162,7 @@ mod tests {
             name: "Desk Strip".into(),
             node: "Desk".into(),
             mode: ColorMode::Rgb,
-            has_effects: false,
+            effects: vec!["Rainbow".into(), "Pulse".into()],
             available: true,
             state: LightState::default(),
         }
@@ -136,6 +175,7 @@ mod tests {
         assert_eq!(s.serial, "esphome:esphome-desk/strip");
         assert_eq!(s.device_type, DeviceType::Light);
         assert_eq!(s.description, "ESPHome light (RGB) on Desk");
+        assert_eq!(s.modes, ["Rainbow", "Pulse"]);
         assert_eq!(s.zones[0].led_names, vec!["Desk Strip".to_owned()]);
     }
 
@@ -148,11 +188,29 @@ mod tests {
                 entity_key: 5,
                 available: true,
             }),
+            effects: info().effects,
         };
         handler.on_colors(&[Color::new(1, 2, 3)]);
-        assert_eq!(queue.take_due_at(0, 50), vec![(5, Color::new(1, 2, 3))]);
+        assert_eq!(
+            queue.take_due_at(0, 50),
+            vec![(5, Color::new(1, 2, 3).into())]
+        );
+
+        handler.on_mode(2, &[]);
+        assert_eq!(
+            queue.take_due_at(100, 50),
+            vec![(5, Order::Effect("Pulse".into()))]
+        );
+        handler.on_mode(9, &[]); // unknown: ignored
+        handler.on_mode(0, &[Color::new(1, 2, 3)]);
+        assert_eq!(
+            queue.take_due_at(200, 50),
+            vec![(5, Color::new(1, 2, 3).into())],
+            "Direct brings the colour back"
+        );
 
         handler.lock().available = false;
+        handler.on_mode(1, &[]);
         handler.on_colors(&[Color::new(9, 9, 9)]);
         handler.on_colors(&[]);
         assert_eq!(queue.take_due_at(10_000, 50), vec![]);

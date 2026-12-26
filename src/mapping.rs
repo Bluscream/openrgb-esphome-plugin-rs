@@ -4,7 +4,8 @@
 //!   same way), so hue and brightness stay separate,
 //! - brightness: the brightest channel,
 //! - white channels of RGBW/RGBWW lights are switched off, so the colour is what OpenRGB shows,
-//! - a running effect is stopped (OpenRGB is in control now),
+//! - a running effect is stopped (OpenRGB is in control now); effects chosen as an OpenRGB mode
+//!   are started by name,
 //! - transition length 0, so lights follow OpenRGB effects instead of fading behind them,
 //! - black turns the light off (or, optionally, to its dimmest "on" state).
 
@@ -31,7 +32,7 @@ fn unit(value: u8) -> f32 {
 }
 
 fn base(light: &LightInfo) -> LightCommandRequest {
-    let stop_effect = light.has_effects && !light.state.effect.is_empty();
+    let stop_effect = !light.effects.is_empty() && !light.state.effect.is_empty();
     LightCommandRequest {
         key: light.entity_key,
         has_transition_length: true,
@@ -42,6 +43,18 @@ fn base(light: &LightInfo) -> LightCommandRequest {
         } else {
             String::new()
         },
+        ..LightCommandRequest::default()
+    }
+}
+
+/// Starts one of the light's own effects (and switches the light on).
+pub fn effect_command(light: &LightInfo, effect: &str) -> LightCommandRequest {
+    LightCommandRequest {
+        key: light.entity_key,
+        has_state: true,
+        state: true,
+        has_effect: true,
+        effect: effect.to_owned(),
         ..LightCommandRequest::default()
     }
 }
@@ -100,7 +113,7 @@ mod tests {
             name: "L".into(),
             node: "N".into(),
             mode,
-            has_effects: false,
+            effects: Vec::new(),
             available: true,
             state: LightState::default(),
         }
@@ -172,9 +185,17 @@ mod tests {
     }
 
     #[test]
+    fn effect_is_started_without_touching_the_colour() {
+        let cmd = effect_command(&light(ColorMode::Rgb), "Rainbow");
+        assert_eq!((cmd.key, cmd.effect.as_str()), (7, "Rainbow"));
+        assert!(cmd.has_state && cmd.state && cmd.has_effect);
+        assert!(!cmd.has_rgb && !cmd.has_brightness && !cmd.has_transition_length);
+    }
+
+    #[test]
     fn running_effect_is_stopped() {
         let mut l = light(ColorMode::Rgb);
-        l.has_effects = true;
+        l.effects = vec!["Rainbow".into()];
         let idle = command(&l, Color::new(9, 9, 9), MappingOptions::default());
         assert!(!idle.has_effect, "no effect running");
 

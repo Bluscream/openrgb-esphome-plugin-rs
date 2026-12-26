@@ -183,6 +183,50 @@ fn paint(host: &Host, data: &FakeData, ids: (u64, u64), color: Color) -> Duratio
     start.elapsed()
 }
 
+/// Runs each of the light's effects by choosing its mode the way OpenRGB does, then stops the
+/// last one with a colour. The node is asked over a separate connection.
+fn run_effects(
+    host: &Host,
+    data: &FakeData,
+    ids: (u64, u64),
+    asked: impl Fn() -> LightStateResponse,
+) {
+    let spec: serde_json::Value = data
+        .devices
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|d| d.host_id == ids.0)
+        .and_then(|d| serde_json::from_str(&d.spec).ok())
+        .unwrap();
+    let effects: Vec<&str> = spec["modes"]
+        .as_array()
+        .map(|modes| modes.iter().filter_map(|m| m.as_str()).collect())
+        .unwrap_or_default();
+    println!("effects: {effects:?}");
+    for (index, effect) in effects.iter().enumerate() {
+        *data.held_mode.lock().unwrap() = index + 1;
+        host.device_mode_changed(ids.1);
+        std::thread::sleep(Duration::from_millis(700));
+        let state = asked();
+        assert!(
+            state.state && state.effect == *effect,
+            "{effect}: {state:?}"
+        );
+        println!("effect {effect}: running");
+    }
+    *data.held_mode.lock().unwrap() = 0;
+    set_held(data, ids.0, Color::new(0, 0, 200));
+    host.device_mode_changed(ids.1);
+    std::thread::sleep(Duration::from_millis(700));
+    let state = asked();
+    assert!(
+        matches!(state.effect.as_str(), "" | "None"),
+        "stopped: {state:?}"
+    );
+    println!("Direct: effect stopped");
+}
+
 #[test]
 #[ignore = "needs a real ESPHome node, see the module docs"]
 fn live_round_trip() {
@@ -209,7 +253,7 @@ fn live_round_trip() {
     let plugin = EsphomePlugin::default();
     let started = Instant::now();
     plugin.load(host.clone());
-    let ids = wait_for("the light's device", Duration::from_secs(20), || {
+    let ids = wait_for("the light's device", Duration::from_secs(90), || {
         find_device(&data, &live.object)
     });
     println!("device after {:?}", started.elapsed());
@@ -233,6 +277,7 @@ fn live_round_trip() {
         let last = Color::new(198, 57, 40);
         let took = paint(&host, &data, ids, last);
         println!("after burst, last colour reported after {took:?}");
+        run_effects(&host, &data, ids, || rt.block_on(read_state(&live)).1);
         paint(&host, &data, ids, Color::BLACK);
         println!("black: light off");
     }));

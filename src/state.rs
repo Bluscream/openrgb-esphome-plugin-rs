@@ -90,6 +90,9 @@ impl State {
             if !self.settings.is_shown(id) {
                 continue;
             }
+            if self.devices.get(id).is_some_and(|d| !d.offers(&light.info)) {
+                self.devices.remove(id);
+            }
             if let Some(device) = self.devices.get_mut(id) {
                 device.rebind(light.queue.clone(), &light.info);
                 continue;
@@ -258,7 +261,7 @@ impl Events for Shared {
         if settings.sync_from_node
             && let Some(device) = devices.get(&entry.info.id)
         {
-            device.show(light_state.color);
+            device.show(light_state);
         }
         if on_changed {
             guard.refresh_lights();
@@ -298,6 +301,10 @@ pub mod tests {
         pub shown: Mutex<Vec<(u64, Vec<u32>)>>,
         pub ui: Mutex<Vec<String>>,
         pub logs: Mutex<Vec<String>>,
+        /// Modes selected by the plugin.
+        pub modes: Mutex<Vec<(u64, usize)>>,
+        /// The mode OpenRGB holds (set by the "user"), the same for every device.
+        pub held_mode: Mutex<usize>,
     }
 
     pub struct Fake(pub Arc<FakeData>);
@@ -348,6 +355,12 @@ pub mod tests {
         fn device_set_colors(&self, device: u64, colors: &[u32]) {
             self.0.shown.lock().unwrap().push((device, colors.to_vec()));
         }
+        fn device_mode(&self, _: u64) -> usize {
+            *self.0.held_mode.lock().unwrap()
+        }
+        fn device_set_mode(&self, device: u64, mode: usize) {
+            self.0.modes.lock().unwrap().push((device, mode));
+        }
         fn ui_update(&self, json: &str) {
             self.0.ui.lock().unwrap().push(json.to_owned());
         }
@@ -365,7 +378,7 @@ pub mod tests {
             name: id.to_uppercase(),
             node: "N".into(),
             mode: ColorMode::Rgb,
-            has_effects: false,
+            effects: vec!["Rainbow".into()],
             available: true,
             state: LightState::default(),
         }
@@ -424,6 +437,34 @@ pub mod tests {
             shared.state().lights["n/a"].info.available,
             "back after relisting"
         );
+    }
+
+    #[test]
+    fn running_effect_selects_its_mode() {
+        let (shared, data) = shared();
+        let queue = Arc::new(ColorQueue::default());
+        shared.lights_loaded("n", &queue, vec![light("n/a", 1)]);
+        let state = |effect: &str| LightState {
+            on: true,
+            color: Color::new(1, 2, 3),
+            effect: effect.into(),
+        };
+        for effect in ["Rainbow", "Unknown", ""] {
+            shared.light_state("n", 1, &state(effect));
+        }
+        assert_eq!(*data.modes.lock().unwrap(), [(101, 1), (101, 0)]);
+
+        queue.submit(1, Color::new(9, 9, 9)); // the report predates this
+        shared.light_state("n", 1, &state("Rainbow"));
+        assert_eq!(data.modes.lock().unwrap().len(), 2);
+
+        // New firmware with other effects: a new device.
+        let mut changed = light("n/a", 1);
+        changed.effects.push("Pulse".into());
+        shared.lights_loaded("n", &queue, vec![changed]);
+        let devices = data.devices.lock().unwrap();
+        assert_eq!(devices.len(), 1);
+        assert!(devices[0].spec.contains("Pulse"));
     }
 
     #[test]

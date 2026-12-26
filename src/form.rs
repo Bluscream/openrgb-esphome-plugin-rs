@@ -321,7 +321,7 @@ mod tests {
             name: name.into(),
             node: "Node".into(),
             mode: ColorMode::Rgb,
-            has_effects: false,
+            effects: Vec::new(),
             available: true,
             state: LightState::default(),
         }

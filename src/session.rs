@@ -6,9 +6,9 @@
 
 use crate::client::{Events, NodeStatus, Options};
 use crate::light::{LightInfo, LightState, NodeIdentity};
-use crate::mapping::command;
+use crate::mapping::{command, effect_command};
 use crate::node::{Target, normalize_name};
-use crate::queue::ColorQueue;
+use crate::queue::{ColorQueue, Order};
 use esphome_client::error::{ClientError, ConnectionError, MessageDecodeError, ProtocolError};
 use esphome_client::types::{
     DeviceInfoRequest, DisconnectRequest, DisconnectResponse, EspHomeMessage, ListEntitiesRequest,
@@ -373,7 +373,9 @@ impl<'a> Connection<'a> {
             EspHomeMessage::LightStateResponse(response) => {
                 if let Some(light) = self.lights.get_mut(&response.key) {
                     let state = LightState::from_response(&response);
-                    self.task.queue.observe(response.key, state.color);
+                    self.task
+                        .queue
+                        .observe(response.key, state.color, &state.effect);
                     self.task
                         .events
                         .light_state(&self.task.target.key, response.key, &state);
@@ -424,16 +426,26 @@ impl<'a> Connection<'a> {
         Some(Instant::now() + Duration::from_millis(due.saturating_sub(queue.now_ms())))
     }
 
-    async fn flush(&self) -> Result<(), Outcome> {
+    async fn flush(&mut self) -> Result<(), Outcome> {
         if !self.listed {
             return Ok(());
         }
         let queue = &self.task.queue;
         let options = &self.task.options;
-        for (key, color) in queue.take_due_at(queue.now_ms(), options.interval_ms()) {
-            if let Some(light) = self.lights.get(&key) {
-                self.send(command(light, color, options.mapping())).await?;
-            }
+        for (key, order) in queue.take_due_at(queue.now_ms(), options.interval_ms()) {
+            let Some(light) = self.lights.get_mut(&key) else {
+                continue;
+            };
+            let request = match order {
+                Order::Color(color) => command(light, color, options.mapping()),
+                Order::Effect(effect) => {
+                    let request = effect_command(light, &effect);
+                    // A colour may follow before the node reports the effect, and must stop it.
+                    light.state.effect = effect;
+                    request
+                }
+            };
+            self.send(request).await?;
         }
         Ok(())
     }

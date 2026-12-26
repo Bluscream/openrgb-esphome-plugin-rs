@@ -51,6 +51,9 @@ Regenerate with `pwsh tools/screenshots.ps1` after a release build. It runs a se
 - Every light with an **RGB colour mode** (RGB, RGBW, RGB + colour temperature, RGBWW) becomes a one-LED OpenRGB
   device of type *Light*, named after the node and the light. Other lights (on/off, brightness, white only) are
   skipped. Addressable strips are driven as one LED for now.
+- The light's **own effects** (its `effects:` list) appear in OpenRGB's *Mode* list next to *Direct*. Choosing one runs
+  it on the node; *Direct*, a colour or an OpenRGB effect stops it. An effect started elsewhere, e.g. in Home
+  Assistant, is shown as the current mode while "Show changes made on the node in OpenRGB" is on.
 - **Colour mapping**: hue as `rgb` at full scale plus `brightness` from the brightest channel, white channels off,
   transition 0 so lights follow OpenRGB effects, a running ESPHome effect is stopped. Black turns the light off
   (optional: dimmest setting instead).
@@ -144,7 +147,7 @@ keys. This plugin uses the zeroconf route plus manual addresses; it does not rea
 
 ## Limits
 
-- One LED per light: segments and addressable effects are driven as a whole.
+- One LED per light: the segments of a strip share one colour.
 - **SDK server**: devices created by plugins are not served to OpenRGB SDK clients by openrgb-plugin-rs.
 - Recent ESPHome versions no longer send entity object ids; the plugin derives them from the light name, so
   renaming a light in its YAML gives it a new id (hide list and OpenRGB profiles refer to that id).

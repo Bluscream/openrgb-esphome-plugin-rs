@@ -97,8 +97,8 @@ pub struct LightInfo {
     pub node: String,
     /// Colour mode used for commands.
     pub mode: ColorMode,
-    /// The light has effects, so commands must be able to stop one.
-    pub has_effects: bool,
+    /// Names of the effects the node can run on this light, without "None".
+    pub effects: Vec<String>,
     /// Connected and listed.
     pub available: bool,
     pub state: LightState,
@@ -129,6 +129,16 @@ pub fn object_id(entity: &ListEntitiesLightResponse) -> String {
     }
 }
 
+fn effect_names(listed: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in listed {
+        if !name.is_empty() && name != "None" && !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    names
+}
+
 fn display_name(node: &str, light: &str) -> String {
     let light = light.trim();
     if light.is_empty() || light == node {
@@ -155,7 +165,7 @@ impl LightInfo {
             name: display_name(&node.friendly_name, &entity.name),
             node: node.friendly_name.clone(),
             mode,
-            has_effects: !entity.effects.is_empty(),
+            effects: effect_names(&entity.effects),
             available: true,
             state: LightState::default(),
         })
@@ -211,7 +221,7 @@ mod tests {
         assert_eq!(l.node, "Desk");
         assert_eq!(l.mode, ColorMode::Rgb);
         assert_eq!(l.mode_name(), "RGB");
-        assert!(!l.has_effects);
+        assert_eq!(l.effects, Vec::<String>::new());
     }
 
     #[test]
@@ -239,6 +249,16 @@ mod tests {
         let mut unknown = entity(&[]);
         unknown.supported_color_modes = vec![999];
         assert!(LightInfo::from_entity(&node(), &unknown).is_none());
+    }
+
+    #[test]
+    fn effects_are_listed_without_none() {
+        let mut e = entity(&[ColorMode::Rgb]);
+        e.effects = ["None", "Rainbow", "", "Pulse", "Rainbow"]
+            .map(String::from)
+            .to_vec();
+        let l = LightInfo::from_entity(&node(), &e).unwrap();
+        assert_eq!(l.effects, ["Rainbow", "Pulse"]);
     }
 
     #[test]
