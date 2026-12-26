@@ -7,7 +7,7 @@
 use crate::client::{Events, NodeStatus, Options};
 use crate::light::{LightInfo, LightState, NodeIdentity};
 use crate::mapping::command;
-use crate::node::Target;
+use crate::node::{Target, normalize_name};
 use crate::queue::ColorQueue;
 use esphome_client::error::{ClientError, ConnectionError, MessageDecodeError, ProtocolError};
 use esphome_client::types::{
@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -32,6 +32,8 @@ const CLIENT_INFO: &str = concat!("OpenRGB ESPHome plugin ", env!("CARGO_PKG_VER
 
 pub struct NodeTask {
     pub target: Target,
+    /// The node's addresses as they are found; starts with the target's.
+    pub addresses: watch::Receiver<Vec<String>>,
     pub queue: Arc<ColorQueue>,
     pub events: Arc<dyn Events>,
     pub options: Arc<Options>,
@@ -79,20 +81,93 @@ fn classify(error: &ClientError) -> Outcome {
     }
 }
 
+/// The addresses to try, in order: the last one that worked goes first.
+fn in_order(mut addresses: Vec<String>, last_good: Option<&String>) -> Vec<String> {
+    if let Some(at) = addresses.iter().position(|a| Some(a) == last_good) {
+        addresses[..=at].rotate_right(1);
+    }
+    addresses
+}
+
+/// Names the address in a failure text unless it is already there.
+fn at_address(address: &str, reason: String) -> String {
+    if reason.contains(address) {
+        reason
+    } else {
+        format!("{address}: {reason}")
+    }
+}
+
+/// How trying a node's addresses once ended.
+struct Round {
+    outcome: Outcome,
+    /// The address that got as far as a working connection.
+    worked: Option<String>,
+}
+
+/// Connects to the first address that works and stays there until the connection ends. Only
+/// fatal when every address is: a stale one may belong to another node by now.
+async fn round(task: &NodeTask, addresses: &[String], stop: &mut oneshot::Receiver<()>) -> Round {
+    let mut fatal = None;
+    let mut lost: Vec<String> = Vec::new();
+    for address in addresses {
+        task.events.node_address(&task.target.key, address);
+        task.events.node_status(
+            &task.target.key,
+            NodeStatus::Connecting,
+            &format!("Connecting to {address}"),
+        );
+        match session(task, address, addresses.len() > 1, stop).await {
+            Outcome::Stopped => {
+                return Round {
+                    outcome: Outcome::Stopped,
+                    worked: None,
+                };
+            }
+            Outcome::Fatal(text) => {
+                fatal.get_or_insert((address, text));
+            }
+            Outcome::Lost { reason, was_up } => {
+                let reason = at_address(address, reason);
+                if was_up {
+                    return Round {
+                        outcome: Outcome::Lost { reason, was_up },
+                        worked: Some(address.clone()),
+                    };
+                }
+                lost.push(reason);
+            }
+        }
+    }
+    let outcome = match fatal {
+        Some((_, text)) if lost.is_empty() => Outcome::Fatal(text),
+        fatal => {
+            lost.extend(fatal.map(|(address, text)| at_address(address, text)));
+            Outcome::Lost {
+                reason: lost.join("; "),
+                was_up: false,
+            }
+        }
+    };
+    Round {
+        outcome,
+        worked: None,
+    }
+}
+
 /// Runs until `stop` fires or its sender is dropped.
-pub async fn run(task: NodeTask, mut stop: oneshot::Receiver<()>) {
+pub async fn run(mut task: NodeTask, mut stop: oneshot::Receiver<()>) {
     let key = task.target.key.clone();
     let mut backoff = BACKOFF_START;
+    let mut last_good = None;
     loop {
-        task.events.node_status(
-            &key,
-            NodeStatus::Connecting,
-            &format!("Connecting to {}", task.target.address),
-        );
-        match session(&task, &mut stop).await {
+        let known = task.addresses.borrow_and_update().clone();
+        let round = round(&task, &in_order(known, last_good.as_ref()), &mut stop).await;
+        last_good = round.worked.or(last_good);
+        match round.outcome {
             Outcome::Stopped => return,
             Outcome::Fatal(text) => {
-                // The next "Save" restarts finished tasks.
+                // The next "Save" or a new address restarts finished tasks.
                 task.events.node_status(&key, NodeStatus::Failed, &text);
                 return;
             }
@@ -107,17 +182,18 @@ pub async fn run(task: NodeTask, mut stop: oneshot::Receiver<()>) {
                 );
                 tokio::select! {
                     _ = &mut stop => return,
-                    () = sleep(backoff) => {}
+                    () = sleep(backoff) => backoff = (backoff * 2).min(BACKOFF_MAX),
+                    // A new address: no reason to wait.
+                    Ok(()) = task.addresses.changed() => {}
                 }
-                backoff = (backoff * 2).min(BACKOFF_MAX);
             }
         }
     }
 }
 
-async fn connect(target: &Target) -> Result<EspHomeClient, ClientError> {
+async fn connect(target: &Target, address: &str) -> Result<EspHomeClient, ClientError> {
     let mut builder = EspHomeClient::builder()
-        .address(&target.address)
+        .address(address)
         .timeout(CONNECT_TIMEOUT)
         .client_info(CLIENT_INFO)
         .without_ping_handling();
@@ -159,16 +235,22 @@ impl Drop for AbortOnDrop {
     }
 }
 
-async fn session(task: &NodeTask, stop: &mut oneshot::Receiver<()>) -> Outcome {
+/// One connection to `address`. With `check_name`, a node with another name is refused.
+async fn session(
+    task: &NodeTask,
+    address: &str,
+    check_name: bool,
+    stop: &mut oneshot::Receiver<()>,
+) -> Outcome {
     let client = tokio::select! {
         _ = &mut *stop => return Outcome::Stopped,
-        result = connect(&task.target) => match result {
+        result = connect(&task.target, address) => match result {
             Ok(client) => client,
             Err(e) => return classify(&e),
         },
     };
     let (tx, mut rx) = mpsc::channel(64);
-    let mut conn = Connection::new(task, client.write_stream());
+    let mut conn = Connection::new(task, client.write_stream(), check_name);
     let _reader = AbortOnDrop(tokio::spawn(read_loop(client, tx)));
     if let Err(lost) = conn.start().await {
         return lost;
@@ -215,6 +297,7 @@ async fn session(task: &NodeTask, stop: &mut oneshot::Receiver<()>) -> Outcome {
 struct Connection<'a> {
     task: &'a NodeTask,
     writer: EspHomeClientWriteStream,
+    check_name: bool,
     identity: Option<NodeIdentity>,
     listing: Vec<LightInfo>,
     lights: BTreeMap<u32, LightInfo>,
@@ -223,10 +306,11 @@ struct Connection<'a> {
 }
 
 impl<'a> Connection<'a> {
-    fn new(task: &'a NodeTask, writer: EspHomeClientWriteStream) -> Self {
+    fn new(task: &'a NodeTask, writer: EspHomeClientWriteStream, check_name: bool) -> Self {
         Self {
             task,
             writer,
+            check_name,
             identity: None,
             listing: Vec::new(),
             lights: BTreeMap::new(),
@@ -271,6 +355,10 @@ impl<'a> Connection<'a> {
         match message {
             EspHomeMessage::DeviceInfoResponse(info) => {
                 let identity = NodeIdentity::from_response(&info);
+                // Several addresses are only known for nodes found by name, so the key is one.
+                if self.check_name && normalize_name(&identity.name) != self.key() {
+                    return Err(self.lost(format!("Another node ({}) answers", identity.name)));
+                }
                 self.task.events.node_info(self.key(), &identity);
                 self.identity = Some(identity);
             }
@@ -395,5 +483,94 @@ mod tests {
     fn network_problems_are_retried() {
         let outcome = classify(&ClientError::Timeout { timeout_ms: 10 });
         assert!(matches!(outcome, Outcome::Lost { was_up: false, .. }));
+    }
+
+    #[test]
+    fn last_good_address_goes_first() {
+        let all = || ["a", "b", "c"].map(String::from).to_vec();
+        assert_eq!(in_order(all(), None), ["a", "b", "c"]);
+        assert_eq!(in_order(all(), Some(&"c".into())), ["c", "a", "b"]);
+        assert_eq!(in_order(all(), Some(&"gone".into())), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn failures_name_the_address_once() {
+        assert_eq!(at_address("h:1", "to h:1 failed".into()), "to h:1 failed");
+        assert_eq!(at_address("h:1", "timed out".into()), "h:1: timed out");
+    }
+
+    #[derive(Default)]
+    struct Recorder(std::sync::Mutex<Vec<(NodeStatus, String)>>);
+
+    impl Events for Recorder {
+        fn nodes_changed(&self, _: &[Target]) {}
+        fn node_status(&self, _: &str, status: NodeStatus, text: &str) {
+            self.0.lock().unwrap().push((status, text.to_owned()));
+        }
+        fn node_address(&self, _: &str, _: &str) {}
+        fn node_info(&self, _: &str, _: &NodeIdentity) {}
+        fn lights_loaded(&self, _: &str, _: &Arc<ColorQueue>, _: Vec<LightInfo>) {}
+        fn light_state(&self, _: &str, _: u32, _: &LightState) {}
+        fn node_removed(&self, _: &str) {}
+        fn message(&self, _: openrgb_plugin::LogLevel, _: &str) {}
+    }
+
+    async fn listener() -> (tokio::net::TcpListener, String) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        (listener, address)
+    }
+
+    async fn accepts(listener: &tokio::net::TcpListener) {
+        tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .expect("not contacted")
+            .unwrap();
+    }
+
+    /// Refused at the first address: the second is tried at once, and an address found while
+    /// waiting for the next retry is tried without waiting for it.
+    #[tokio::test]
+    async fn other_addresses_are_tried() {
+        let (closed, dead) = listener().await;
+        drop(closed);
+        let (second, second_address) = listener().await;
+        let (late, late_address) = listener().await;
+        let addresses = vec![dead.clone(), second_address.clone()];
+        let (tx, rx) = watch::channel(addresses.clone());
+        let events = Arc::new(Recorder::default());
+        let task = NodeTask {
+            target: Target {
+                key: "desk".into(),
+                label: "desk".into(),
+                addresses,
+                credentials: crate::node::Credentials::default(),
+                source: crate::node::Source::Discovered,
+                needs_key: false,
+                enabled: true,
+            },
+            addresses: rx,
+            queue: Arc::new(ColorQueue::default()),
+            events: events.clone(),
+            options: Arc::new(Options::new(50, true)),
+        };
+        let (stop, stopped) = oneshot::channel();
+        let handle = tokio::spawn(run(task, stopped));
+        accepts(&second).await; // and hangs up
+        tx.send(vec![late_address, dead.clone(), second_address.clone()])
+            .unwrap();
+        accepts(&late).await;
+        drop(stop);
+        handle.await.unwrap();
+
+        let log = events.0.lock().unwrap();
+        let (_, text) = log
+            .iter()
+            .find(|(status, _)| *status == NodeStatus::Disconnected)
+            .expect("reported");
+        assert!(
+            text.contains(&dead) && text.contains(&second_address),
+            "names both addresses: {text}"
+        );
     }
 }

@@ -2,13 +2,13 @@
 //! merges them with the configured ones and keeps one [`session`] task per
 //! node that should be connected. Everything it learns goes out through [`Events`].
 
+use crate::discovery::{self, Browser};
 use crate::light::{LightInfo, LightState, NodeIdentity};
 use crate::mapping::MappingOptions;
-use crate::node::{self, Discovered, Target, normalize_name};
+use crate::node::{self, Discovered, Target};
 use crate::queue::ColorQueue;
 use crate::session::{self, NodeTask};
 use crate::settings::{NodeConfig, clamp_interval};
-use esphome_client::discovery::{self, DeviceInfo, ResultStream};
 use openrgb_plugin::LogLevel;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
@@ -37,6 +37,8 @@ pub trait Events: Send + Sync + 'static {
     /// The set of known nodes changed (configured or discovered).
     fn nodes_changed(&self, targets: &[Target]);
     fn node_status(&self, node: &str, status: NodeStatus, text: &str);
+    /// The address now being used for the node, one of [`Target::addresses`].
+    fn node_address(&self, node: &str, address: &str);
     fn node_info(&self, node: &str, identity: &NodeIdentity);
     /// A (re)connected node listed its RGB lights; colours for them go into `queue`.
     fn lights_loaded(&self, node: &str, queue: &Arc<ColorQueue>, lights: Vec<LightInfo>);
@@ -133,38 +135,43 @@ impl Drop for Client {
     }
 }
 
-fn to_discovered(info: &DeviceInfo) -> Option<Discovered> {
-    let attributes = info.attributes();
-    Some(Discovered {
-        name: normalize_name(info.hostname()),
-        addr: info.socket_address()?,
-        encrypted: info.has_encryption(),
-        friendly_name: attributes.get("friendly_name").cloned().unwrap_or_default(),
-    })
-}
-
 /// The next node found, or `None` when browsing stopped. Never resolves without a browser.
-async fn next_found(browser: &mut Option<ResultStream>) -> Option<Discovered> {
-    let Some(stream) = browser else {
-        return std::future::pending().await;
-    };
-    loop {
-        match stream.next().await {
-            Ok(info) => {
-                if let Some(found) = to_discovered(&info) {
-                    return Some(found);
-                }
-            }
-            Err(_) => return None,
-        }
+async fn next_found(browser: Option<&Browser>) -> Option<Discovered> {
+    match browser {
+        Some(browser) => browser.next().await,
+        None => std::future::pending().await,
     }
 }
 
 struct Running {
     target: Target,
+    /// Tells the task about addresses found later.
+    addresses: watch::Sender<Vec<String>>,
     // Dropping the sender stops the task.
     _stop: oneshot::Sender<()>,
     handle: tokio::task::JoinHandle<()>,
+}
+
+impl Running {
+    /// Can this task go on serving `target`? A new address alone does not disturb a connection,
+    /// but a task that gave up gets another chance with it.
+    fn serves(&self, target: &Target, retry_failed: bool) -> bool {
+        let new_addresses = self.target.addresses != target.addresses;
+        let retry = self.handle.is_finished() && (retry_failed || new_addresses);
+        !retry
+            && self.target.same_connection(target)
+            && target
+                .addresses
+                .iter()
+                .any(|a| self.target.addresses.contains(a))
+    }
+
+    fn update(&mut self, target: &Target) {
+        if self.target.addresses != target.addresses {
+            self.target.addresses.clone_from(&target.addresses);
+            self.addresses.send_replace(target.addresses.clone());
+        }
+    }
 }
 
 struct Supervisor {
@@ -188,7 +195,7 @@ impl Supervisor {
             .running
             .iter()
             .filter(|(key, run)| {
-                wanted(key) != Some(&run.target) || (retry_failed && run.handle.is_finished())
+                !wanted(key).is_some_and(|target| run.serves(target, retry_failed))
             })
             .map(|(key, _)| key.clone())
             .collect();
@@ -209,7 +216,9 @@ impl Supervisor {
                     NodeStatus::Idle,
                     "Encryption key needed: add the node below with its key",
                 );
-            } else if !self.running.contains_key(&target.key) {
+            } else if let Some(run) = self.running.get_mut(&target.key) {
+                run.update(target);
+            } else {
                 self.start(target.clone());
             }
         }
@@ -219,8 +228,10 @@ impl Supervisor {
     fn start(&mut self, target: Target) {
         let queue = self.queues.entry(target.key.clone()).or_default().clone();
         let (stop, stopped) = oneshot::channel();
+        let (addresses, known_addresses) = watch::channel(target.addresses.clone());
         let task = NodeTask {
             target: target.clone(),
+            addresses: known_addresses,
             queue,
             events: self.events.clone(),
             options: self.options.clone(),
@@ -230,6 +241,7 @@ impl Supervisor {
             target.key.clone(),
             Running {
                 target,
+                addresses,
                 _stop: stop,
                 handle,
             },
@@ -248,9 +260,9 @@ impl Supervisor {
     }
 }
 
-fn start_browsing(events: &dyn Events) -> Option<ResultStream> {
-    match discovery::Client::default().discover() {
-        Ok(stream) => Some(stream),
+fn start_browsing(events: &dyn Events) -> Option<Browser> {
+    match Browser::start() {
+        Ok(browser) => Some(browser),
         Err(e) => {
             events.message(
                 LogLevel::Warning,
@@ -274,7 +286,7 @@ async fn supervise(
         running: HashMap::new(),
         queues: HashMap::new(),
     };
-    let mut browser: Option<ResultStream> = None;
+    let mut browser: Option<Browser> = None;
     loop {
         tokio::select! {
             control = rx.recv() => match control {
@@ -290,9 +302,8 @@ async fn supervise(
                 }
                 Some(Control::Shutdown) | None => break,
             },
-            found = next_found(&mut browser) => if let Some(found) = found {
-                if sup.discovered.get(&found.name) != Some(&found) {
-                    sup.discovered.insert(found.name.clone(), found);
+            found = next_found(browser.as_ref()) => if let Some(found) = found {
+                if discovery::remember(&mut sup.discovered, found) {
                     sup.reconcile(false);
                 }
             } else {

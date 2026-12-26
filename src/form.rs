@@ -38,6 +38,8 @@ pub struct NodeRow<'a> {
     pub name: &'a str,
     pub status: NodeStatus,
     pub status_text: &'a str,
+    /// The address in use, or the one tried last.
+    pub address: &'a str,
 }
 
 /// Copies the option inputs of any tab event into `settings`.
@@ -73,7 +75,7 @@ pub fn node_rows<'a>(nodes: impl IntoIterator<Item = NodeRow<'a>>) -> Vec<Row> {
                 } else {
                     n.name.to_owned()
                 },
-                n.target.address.clone(),
+                n.address.to_owned(),
                 n.target.source.label().into(),
                 n.target.encryption_label().into(),
                 if n.status_text.is_empty() {
@@ -304,7 +306,7 @@ mod tests {
         Target {
             key: key.into(),
             label: format!("{key} label"),
-            address: "10.0.0.1:6053".into(),
+            addresses: vec!["10.0.0.1:6053".into()],
             credentials: Credentials::default(),
             source: Source::Discovered,
             needs_key: true,
@@ -347,12 +349,14 @@ mod tests {
                 name: "",
                 status: NodeStatus::Idle,
                 status_text: "",
+                address: "10.0.0.1:6053",
             },
             NodeRow {
                 target: &t,
                 name: "Desk Node",
                 status: NodeStatus::Connected,
                 status_text: "Connected",
+                address: "10.0.0.2:6053",
             },
         ]);
         assert_eq!(rows[0].key, "desk");
@@ -362,6 +366,7 @@ mod tests {
             ["desk label", "10.0.0.1:6053", "mDNS", "key needed", "Idle"]
         );
         assert_eq!(rows[1].cells[0], "Desk Node", "reported name wins");
+        assert_eq!(rows[1].cells[1], "10.0.0.2:6053");
         assert_eq!(rows[1].cells[4], "Connected");
     }
 

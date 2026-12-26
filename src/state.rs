@@ -22,6 +22,8 @@ pub struct NodeEntry {
     pub text: String,
     /// Friendly name the node reported when it was last connected.
     pub name: String,
+    /// The address in use, or the one tried last.
+    pub address: String,
 }
 
 pub struct LightEntry {
@@ -55,6 +57,7 @@ impl State {
                 name: &n.name,
                 status: n.status,
                 status_text: &n.text,
+                address: &n.address,
             })
             .collect()
     }
@@ -132,9 +135,15 @@ impl Events for Shared {
         state.nodes = targets
             .iter()
             .map(|t| {
+                let first = || t.addresses.first().cloned().unwrap_or_default();
                 let entry = match old.remove(&t.key) {
                     Some(previous) => NodeEntry {
                         target: t.clone(),
+                        address: if t.addresses.contains(&previous.address) {
+                            previous.address
+                        } else {
+                            first()
+                        },
                         ..previous
                     },
                     None => NodeEntry {
@@ -142,6 +151,7 @@ impl Events for Shared {
                         status: NodeStatus::Idle,
                         text: String::new(),
                         name: String::new(),
+                        address: first(),
                     },
                 };
                 (t.key.clone(), entry)
@@ -167,6 +177,16 @@ impl Events for Shared {
         state.refresh_nodes();
         if lights_changed {
             state.refresh_lights();
+        }
+    }
+
+    fn node_address(&self, node: &str, address: &str) {
+        let mut state = self.state();
+        if let Some(entry) = state.nodes.get_mut(node)
+            && entry.address != address
+        {
+            address.clone_into(&mut entry.address);
+            state.refresh_nodes();
         }
     }
 
@@ -413,7 +433,7 @@ pub mod tests {
         let target = |key: &str| Target {
             key: key.into(),
             label: key.into(),
-            address: String::new(),
+            addresses: vec!["10.0.0.1:6053".into(), "10.0.0.2:6053".into()],
             credentials: crate::node::Credentials::default(),
             source: crate::node::Source::Settings,
             needs_key: false,
@@ -427,8 +447,11 @@ pub mod tests {
                 ..NodeIdentity::default()
             },
         );
+        assert_eq!(shared.state().nodes["first"].address, "10.0.0.1:6053");
+        shared.node_address("first", "10.0.0.2:6053");
         shared.nodes_changed(&[target("first"), target("second")]);
         assert_eq!(shared.state().nodes["first"].name, "Closet", "kept");
+        assert_eq!(shared.state().nodes["first"].address, "10.0.0.2:6053");
         shared.lights_loaded("first", &queue, vec![light("n/a", 1)]);
         shared.node_status("first", NodeStatus::Connected, "ok");
         shared.lights_loaded("second", &queue, vec![light("n/a", 1)]);

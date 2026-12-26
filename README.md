@@ -41,6 +41,9 @@ Regenerate with `pwsh tools/screenshots.ps1` after a release build. It runs a se
 
 - **Finds nodes over mDNS** (`_esphomelib._tcp`, like Home Assistant's zeroconf discovery) and connects to any you
   add by hand (`192.168.1.50`, `esphome-desk.local:6053`).
+- **Follows address changes**: every address announced for a node is remembered and tried in turn, the last working
+  one first, so a stale announcement (a router still naming the address a node had in another network) does not
+  keep it offline. An address that turns out to belong to another node is skipped.
 - **Encryption and legacy passwords**: each node takes an optional encryption key (`api: encryption: key:` from
   its YAML) or legacy API password. A node that announces encryption is not contacted until you give it a key.
   Wrong or missing credentials stop the retries for that node until you change them; network errors are retried

@@ -9,6 +9,7 @@
 
 mod client;
 mod device;
+mod discovery;
 mod form;
 mod light;
 #[cfg(test)]
