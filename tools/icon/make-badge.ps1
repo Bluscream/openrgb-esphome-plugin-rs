@@ -20,6 +20,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $text = Get-Content -Raw (Resolve-Path $Svg)
+# ImgBot minifies the SVG: black becomes #000 and width comes before height.
+$text = $text.Replace('stroke="#000"', 'stroke="black"').Replace('width="106" height="106"', 'height="106" width="106"')
 # The ring has fill="none"; keep it and recolour only its stroke.
 $text = $text.Replace('fill="none" stroke="black"', "fill=`"none`" stroke=`"$Colour`"")
 # Every other stroked shape (R, cogs, mounts) is also filled with the default (black) fill.
@@ -27,7 +29,7 @@ $text = $text.Replace('stroke="black"', "stroke=`"$Colour`" fill=`"$Colour`"")
 # Size the drawing to the requested raster size; the mask's hole circles keep their default
 # black, which is what cuts them out.
 $text = $text.Replace('height="106" width="106"', "height=`"$Size`" width=`"$Size`" viewBox=`"0 0 106 106`"")
-if ($text -match 'stroke="black"') { throw 'unexpected rust-logo.svg layout' }
+if ($text -match 'stroke="black"' -or $text -notmatch 'viewBox=' -or $text -notmatch [regex]::Escape("stroke=`"$Colour`"")) { throw 'unexpected rust-logo.svg layout' }
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ("rust-badge-" + [Guid]::NewGuid())
 New-Item -ItemType Directory $work | Out-Null
